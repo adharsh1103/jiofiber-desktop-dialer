@@ -161,6 +161,13 @@ class SetupWizard(ctk.CTkToplevel):
 
         threading.Thread(target=self._probe_router_bg, daemon=True).start()
 
+    def _safe_after(self, fn) -> None:
+        try:
+            if self.winfo_exists():
+                self.after(0, fn)
+        except Exception:
+            pass
+
     def _probe_router_bg(self) -> None:
         status = check_router(self.settings.gateway_ip)
         self._router_status = status
@@ -187,7 +194,7 @@ class SetupWizard(ctk.CTkToplevel):
                     text_color=("#B45309", "#FBBF24"),
                 )
 
-        self.after(0, update)
+        self._safe_after(update)
 
     # --- Step 2: OTP Verification ---
     def _build_otp_step(self) -> None:
@@ -262,13 +269,13 @@ class SetupWizard(ctk.CTkToplevel):
                 challenge = self._provisioner.request_otp(gw)
             except ProvisioningError as exc:
                 err = str(exc)
-                self.after(0, lambda e=err: self._on_otp_send_fail(e))
+                self._safe_after(lambda e=err: self._on_otp_send_fail(e))
                 return
             except Exception as exc:
                 err = f"Unexpected error requesting OTP: {exc}"
-                self.after(0, lambda e=err: self._on_otp_send_fail(e))
+                self._safe_after(lambda e=err: self._on_otp_send_fail(e))
                 return
-            self.after(0, lambda c=challenge: self._on_otp_send_ok(c))
+            self._safe_after(lambda c=challenge: self._on_otp_send_ok(c))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -302,13 +309,13 @@ class SetupWizard(ctk.CTkToplevel):
                 creds = self._provisioner.verify_otp_and_provision(challenge, code)
             except ProvisioningError as exc:
                 err = str(exc)
-                self.after(0, lambda e=err: self._on_verify_fail(e))
+                self._safe_after(lambda e=err: self._on_verify_fail(e))
                 return
             except Exception as exc:
                 err = f"Unexpected error verifying OTP: {exc}"
-                self.after(0, lambda e=err: self._on_verify_fail(e))
+                self._safe_after(lambda e=err: self._on_verify_fail(e))
                 return
-            self.after(0, lambda cr=creds: self._on_verify_ok(cr))
+            self._safe_after(lambda cr=creds: self._on_verify_ok(cr))
 
         threading.Thread(target=worker, daemon=True).start()
 

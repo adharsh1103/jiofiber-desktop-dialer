@@ -95,22 +95,37 @@ def parse_vcard(text: str) -> list[tuple[str, str, str, str]]:
             if key == "FN" and not name:
                 name = val.replace("\\,", ",").replace("\\;", ";")
             elif key == "N" and not name:
-                parts = [p.strip() for p in val.split(";") if p.strip()]
-                if parts:
-                    name = " ".join(parts[:2][::-1]).strip()
+                parts = [p.strip() for p in val.split(";")]
+                last = parts[0] if len(parts) > 0 else ""
+                first = parts[1] if len(parts) > 1 else ""
+                middle = parts[2] if len(parts) > 2 else ""
+                assembled = " ".join(p for p in (first, middle, last) if p)
+                if assembled:
+                    name = assembled
             elif key == "EMAIL" and not email:
                 email = val
             elif key == "TEL":
-                phones.append(val)
+                phone = re.sub(r"^tel:", "", val, flags=re.IGNORECASE).strip()
+                if phone:
+                    phones.append(phone)
         for phone in phones:
             results.append((name or phone, phone, email, "vcard"))
     return results
 
 
+def _decode_contacts_bytes(raw_bytes: bytes) -> str:
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw_bytes.decode("utf-16", errors="replace")
+    try:
+        return raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw_bytes.decode("latin-1", errors="replace")
+
+
 def import_contacts_file(file_path: Path, db: LocalDatabase) -> int:
     """Import Google CSV or vCard (.vcf) file into the local SQLite database."""
     raw_bytes = file_path.read_bytes()
-    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    text = _decode_contacts_bytes(raw_bytes)
     suffix = file_path.suffix.lower()
     if suffix == ".vcf":
         items = parse_vcard(text)

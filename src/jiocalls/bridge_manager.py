@@ -201,7 +201,16 @@ class BridgeManager:
                     del self._recent_logs[:-200]
                 log.debug("[b2bua] %s", line)
                 self._inspect_line(line, reauth_notified)
-                if "403" in line and ("forbidden" in line.lower() or "re-auth" in line.lower() or "otp" in line.lower()):
+                low = line.lower()
+                if (
+                    "registered with jio ims" in low
+                    or re.search(r"reg status:\s*200\b", low)
+                    or re.search(r"status\s*=\s*200\b", low)
+                ):
+                    reauth_notified = False
+                elif re.search(r"reg status:\s*403\b", low) or (
+                    "403" in low and ("forbidden" in low or "re-auth" in low or "otp" in low)
+                ):
                     reauth_notified = True
         except Exception as exc:
             log.debug("Bridge output reader ended: %s", exc)

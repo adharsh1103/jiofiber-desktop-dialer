@@ -305,7 +305,7 @@ class LocalSipClient:
 
     def dial(self, number: str) -> ActiveCall | None:
         target = number.strip()
-        if not target:
+        if not target or self._sock is None:
             return None
         with self._lock:
             if self._call is not None and self._call.state != "ended":
@@ -491,7 +491,9 @@ class LocalSipClient:
         self._send_raw("\r\n".join(lines))
 
     def _send_ack(self, call: ActiveCall, resp: SipMessage) -> None:
-        req_uri = f"sip:{call.peer_number}@{self.proxy_host}:{self.proxy_port}"
+        contact = resp.header("contact")
+        m_contact = re.search(r"<(sips?:[^>]+)>", contact, re.IGNORECASE)
+        req_uri = m_contact.group(1) if m_contact else f"sip:{call.peer_number}@{self.proxy_host}:{self.proxy_port}"
         to_hdr = resp.header("to") or call.remote_to
         msg = "\r\n".join(
             [
@@ -531,12 +533,20 @@ class LocalSipClient:
 
     def _send_bye(self, call: ActiveCall) -> None:
         req_uri = f"sip:{call.peer_number}@{self.proxy_host}:{self.proxy_port}"
-        from_hdr = call.remote_from if call.direction == "outgoing" else f"{call.remote_to};tag={call.local_tag}"
-        to_hdr = (
-            f"{call.remote_to};tag={call.remote_tag}"
-            if call.direction == "outgoing" and call.remote_tag and "tag=" not in call.remote_to.lower()
-            else (call.remote_to if call.direction == "outgoing" else call.remote_from)
-        )
+        if call.direction == "outgoing":
+            from_hdr = call.remote_from
+            to_hdr = (
+                f"{call.remote_to};tag={call.remote_tag}"
+                if call.remote_tag and "tag=" not in call.remote_to.lower()
+                else call.remote_to
+            )
+        else:
+            from_hdr = (
+                f"{call.remote_to};tag={call.local_tag}"
+                if call.local_tag and "tag=" not in call.remote_to.lower()
+                else call.remote_to
+            )
+            to_hdr = call.remote_from
         cseq = call.invite_cseq + 1
         msg = "\r\n".join(
             [
@@ -556,7 +566,10 @@ class LocalSipClient:
         self._send_raw(msg)
 
     def _keepalive_loop(self) -> None:
-        while not self._stop.wait(45.0):
+        while not self._stop.is_set():
+            wait_sec = 45.0 if self._registered else 5.0
+            if self._stop.wait(wait_sec):
+                return
             try:
                 self.register()
             except Exception as exc:

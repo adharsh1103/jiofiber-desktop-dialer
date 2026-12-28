@@ -149,8 +149,16 @@ def unpack_rtp_packet(data: bytes) -> tuple[int, int, int, int, bytes] | None:
         offset += 4 + ext_len_words * 4
     if offset > len(data):
         return None
+    payload = data[offset:]
+    if first & 0x20:  # RFC 3550 padding bit present
+        if not payload:
+            return None
+        pad_len = payload[-1]
+        if pad_len == 0 or pad_len > len(payload):
+            return None
+        payload = payload[:-pad_len]
     payload_type = second & 0x7F
-    return payload_type, seq, ts, ssrc, data[offset:]
+    return payload_type, seq, ts, ssrc, payload
 
 
 # ---------------------------------------------------------------------------

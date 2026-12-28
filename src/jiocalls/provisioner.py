@@ -6,6 +6,7 @@ protocol verified against JFC-Group / sipserver v1.4.0.
 
 from __future__ import annotations
 
+import html
 import logging
 import platform
 import re
@@ -90,7 +91,12 @@ def parse_raw_http_response(raw_data: bytes) -> tuple[int, dict[str, str], str]:
         if b":" not in line:
             continue
         k, v = line.split(b":", 1)
-        headers[k.decode("latin-1").strip().lower()] = v.decode("latin-1").strip()
+        key = k.decode("latin-1").strip().lower()
+        val = v.decode("latin-1").strip()
+        if key == "set-cookie" and key in headers:
+            headers[key] = f"{headers[key]}; {val}"
+        else:
+            headers[key] = val
 
     if headers.get("transfer-encoding", "").lower() == "chunked":
         body_bytes = _decode_chunked(body_bytes)
@@ -270,11 +276,11 @@ def parse_provisioning_xml(
         if parsed is not None:
             v = _extract_parm(parsed, key)
             if v:
-                return v.strip()
-        return _extract_parm_regex(xml_text, key).strip()
+                return html.unescape(v.strip())
+        return html.unescape(_extract_parm_regex(xml_text, key).strip())
 
-    realm = get_val("realm") or "br.wln.ims.jio.com"
-    username = get_val("username")
+    realm = get_val("realm") or get_val("home_network_domain_name") or "br.wln.ims.jio.com"
+    username = get_val("username") or get_val("private_user_identity")
     password = get_val("userpwd")
     public_id = get_val("public_user_identity")
 
@@ -410,7 +416,7 @@ class JioFiberProvisioner:
         otp_code: str,
     ) -> SipCredentials:
         """Verify SMS OTP and retrieve SIP credentials from the router."""
-        otp = otp_code.strip()
+        otp = re.sub(r"[\s-]+", "", otp_code.strip())
         if not otp or not otp.isdigit():
             raise ProvisioningError("Please enter the numeric OTP sent to your Jio mobile number.")
 

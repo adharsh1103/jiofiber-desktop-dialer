@@ -65,6 +65,13 @@ class AppSettings:
             filtered["ring_volume"] = max(0.0, min(1.0, vol))
         except (TypeError, ValueError):
             filtered["ring_volume"] = 0.85
+        for port_key, default_port in (("local_sip_port", 5061), ("local_rtp_port", 52100)):
+            if port_key in filtered:
+                try:
+                    pval = int(filtered[port_key])
+                    filtered[port_key] = pval if 1 <= pval <= 65535 else default_port
+                except (TypeError, ValueError):
+                    filtered[port_key] = default_port
         return cls(**filtered)
 
 
