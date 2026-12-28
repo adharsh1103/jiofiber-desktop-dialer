@@ -160,6 +160,7 @@ class ActiveCall:
     remote_contact: str = ""
     invite_msg: SipMessage | None = None
     invite_cseq: int = 1
+    invite_branch: str = ""
     remote_rtp: tuple[str, int, int] | None = None
     media: RtpMediaSession | None = None
     muted: bool = False
@@ -179,6 +180,8 @@ class LocalSipClient:
         username: str = "jiocalls",
         input_device: str = "",
         output_device: str = "",
+        speaker_gain: float = 2.5,
+        mic_gain: float = 1.5,
         on_registered: Callable[[bool, str], None] | None = None,
         on_incoming_call: Callable[[ActiveCall], None] | None = None,
         on_call_state: Callable[[ActiveCall], None] | None = None,
@@ -192,6 +195,8 @@ class LocalSipClient:
         self.username = username
         self.input_device = input_device
         self.output_device = output_device
+        self.speaker_gain = speaker_gain
+        self.mic_gain = mic_gain
 
         self._on_registered = on_registered
         self._on_incoming_call = on_incoming_call
@@ -260,6 +265,14 @@ class LocalSipClient:
         self.input_device = input_device
         self.output_device = output_device
 
+    def set_audio_gains(self, speaker_gain: float, mic_gain: float) -> None:
+        self.speaker_gain = float(max(0.5, min(4.0, speaker_gain)))
+        self.mic_gain = float(max(0.5, min(3.0, mic_gain)))
+        with self._lock:
+            if self._call is not None and self._call.media is not None:
+                self._call.media.speaker_gain = self.speaker_gain
+                self._call.media.mic_gain = self.mic_gain
+
     def register(self) -> None:
         self._send_register(expires=120)
 
@@ -322,6 +335,7 @@ class LocalSipClient:
                 remote_to=f"<sip:{target}@{self.proxy_host}:{self.proxy_port}>",
                 remote_from=f"<{self._local_uri()}>;tag={local_tag}",
                 invite_cseq=1,
+                invite_branch=self._make_branch(),
             )
             self._call = call
 
@@ -330,7 +344,7 @@ class LocalSipClient:
         msg = "\r\n".join(
             [
                 f"INVITE {req_uri} SIP/2.0",
-                f"Via: SIP/2.0/UDP 127.0.0.1:{self.local_sip_port};rport;branch={self._make_branch()}",
+                f"Via: SIP/2.0/UDP 127.0.0.1:{self.local_sip_port};rport;branch={call.invite_branch}",
                 "Max-Forwards: 70",
                 f"From: {call.remote_from}",
                 f"To: {call.remote_to}",
@@ -426,6 +440,8 @@ class LocalSipClient:
             payload_type=pt,
             input_device=self.input_device,
             output_device=self.output_device,
+            speaker_gain=self.speaker_gain,
+            mic_gain=self.mic_gain,
         )
         try:
             session.start()
@@ -514,10 +530,11 @@ class LocalSipClient:
 
     def _send_cancel(self, call: ActiveCall) -> None:
         req_uri = f"sip:{call.peer_number}@{self.proxy_host}:{self.proxy_port}"
+        branch = call.invite_branch or self._make_branch()
         msg = "\r\n".join(
             [
                 f"CANCEL {req_uri} SIP/2.0",
-                f"Via: SIP/2.0/UDP 127.0.0.1:{self.local_sip_port};rport;branch={self._make_branch()}",
+                f"Via: SIP/2.0/UDP 127.0.0.1:{self.local_sip_port};rport;branch={branch}",
                 "Max-Forwards: 70",
                 f"From: {call.remote_from}",
                 f"To: {call.remote_to}",

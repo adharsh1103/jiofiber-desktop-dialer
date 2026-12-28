@@ -855,7 +855,31 @@ class MainWindow(ctk.CTk):
         ctk.CTkLabel(s_audio, text="Speaker / Ringtone Output", font=ctk.CTkFont(size=12)).pack(anchor="w", padx=16)
         self._spk_menu = ctk.CTkOptionMenu(s_audio, values=out_vals, command=lambda _v: self._save_inline_settings())
         self._spk_menu.set(self.settings.audio_output_name or "System Default")
-        self._spk_menu.pack(fill="x", padx=16, pady=(2, 14))
+        self._spk_menu.pack(fill="x", padx=16, pady=(2, 10))
+
+        self._spk_gain_lbl = ctk.CTkLabel(
+            s_audio,
+            text=f"Call speaker boost: {int(self.settings.speaker_gain * 100)}%",
+            font=ctk.CTkFont(size=12),
+        )
+        self._spk_gain_lbl.pack(anchor="w", padx=16)
+        self._spk_gain_slider = ctk.CTkSlider(
+            s_audio, from_=1.0, to=4.0, number_of_steps=30, command=self._on_speaker_gain_slide
+        )
+        self._spk_gain_slider.set(self.settings.speaker_gain)
+        self._spk_gain_slider.pack(fill="x", padx=16, pady=(2, 8))
+
+        self._mic_gain_lbl = ctk.CTkLabel(
+            s_audio,
+            text=f"Microphone boost: {int(self.settings.mic_gain * 100)}%",
+            font=ctk.CTkFont(size=12),
+        )
+        self._mic_gain_lbl.pack(anchor="w", padx=16)
+        self._mic_gain_slider = ctk.CTkSlider(
+            s_audio, from_=0.5, to=3.0, number_of_steps=25, command=self._on_mic_gain_slide
+        )
+        self._mic_gain_slider.set(self.settings.mic_gain)
+        self._mic_gain_slider.pack(fill="x", padx=16, pady=(2, 14))
 
         # JioFiber Line
         s_line = section("JioFiber Line")
@@ -954,6 +978,16 @@ class MainWindow(ctk.CTk):
 
     def _on_volume_slide(self, value: float) -> None:
         self.settings.ring_volume = float(value)
+        self._on_settings_changed(self.settings)
+
+    def _on_speaker_gain_slide(self, value: float) -> None:
+        self.settings.speaker_gain = float(value)
+        self._spk_gain_lbl.configure(text=f"Call speaker boost: {int(self.settings.speaker_gain * 100)}%")
+        self._on_settings_changed(self.settings)
+
+    def _on_mic_gain_slide(self, value: float) -> None:
+        self.settings.mic_gain = float(value)
+        self._mic_gain_lbl.configure(text=f"Microphone boost: {int(self.settings.mic_gain * 100)}%")
         self._on_settings_changed(self.settings)
 
     def _save_inline_settings(self) -> None:

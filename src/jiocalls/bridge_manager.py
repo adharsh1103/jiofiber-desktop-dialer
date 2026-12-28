@@ -14,6 +14,7 @@ from pathlib import Path
 from . import paths
 from .config import SipCredentials
 from .router_discovery import detect_local_ipv4
+from .tls_relay import SipTlsRelay
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +66,7 @@ class BridgeManager:
         self.bridge_path = bridge_path or paths.bridge_executable_path()
         self.env_path = env_path or paths.runtime_env_file()
         self._proc: subprocess.Popen[str] | None = None
+        self._relay: SipTlsRelay | None = None
         self._job = _create_kill_on_close_job()
         self._reader_thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -101,12 +103,21 @@ class BridgeManager:
             except Exception:
                 log.exception("on_status callback failed")
 
-    def _write_runtime_env(self, creds: SipCredentials, local_sip_port: int, rtp_port: int) -> None:
+    def _write_runtime_env(
+        self,
+        creds: SipCredentials,
+        local_sip_port: int,
+        rtp_port: int,
+        proxy_host: str | None = None,
+        proxy_port: int | None = None,
+    ) -> None:
         local_ip = detect_local_ipv4(creds.registrar_host)
         content = creds.to_env_content(
             local_ipv4=local_ip,
             local_sip_port=local_sip_port,
             rtp_port=rtp_port,
+            proxy_host=proxy_host,
+            proxy_port=proxy_port,
         )
         self.env_path.parent.mkdir(parents=True, exist_ok=True)
         self.env_path.write_text(content, encoding="utf-8")
@@ -128,7 +139,29 @@ class BridgeManager:
 
             self._stopping = False
             self._recent_logs.clear()
-            self._write_runtime_env(creds, local_sip_port=local_sip_port, rtp_port=rtp_port)
+
+            local_ip = detect_local_ipv4(creds.registrar_host)
+            relay = SipTlsRelay(
+                router_host=creds.registrar_host,
+                router_port=creds.registrar_port,
+                local_ip=local_ip,
+            )
+            if relay.start():
+                self._relay = relay
+                p_host = "127.0.0.1"
+                p_port = relay.local_tls_port
+            else:
+                self._relay = None
+                p_host = creds.registrar_host
+                p_port = creds.registrar_port
+
+            self._write_runtime_env(
+                creds,
+                local_sip_port=local_sip_port,
+                rtp_port=rtp_port,
+                proxy_host=p_host,
+                proxy_port=p_port,
+            )
 
             env = os.environ.copy()
             env["B2BUA_ENV_FILE"] = str(self.env_path)
@@ -168,6 +201,8 @@ class BridgeManager:
             self._stopping = True
             proc = self._proc
             self._proc = None
+            relay = self._relay
+            self._relay = None
 
         if proc is not None and proc.poll() is None:
             try:
@@ -179,6 +214,8 @@ class BridgeManager:
                     proc.wait(timeout=2.0)
                 except Exception:
                     pass
+        if relay is not None:
+            relay.stop()
         self._cleanup_runtime_env()
         if self._state != "error":
             self._emit_status("stopped", "Bridge stopped.")

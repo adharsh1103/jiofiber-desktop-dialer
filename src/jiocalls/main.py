@@ -89,6 +89,8 @@ class JioCallsApp:
             local_rtp_port=self.settings.local_rtp_port,
             input_device=self.settings.audio_input_name,
             output_device=self.settings.audio_output_name,
+            speaker_gain=self.settings.speaker_gain,
+            mic_gain=self.settings.mic_gain,
             on_registered=lambda ok, m: self._post(self._on_sip_registered, ok, m),
             on_incoming_call=lambda call: self._post(self._on_incoming_call, call),
             on_call_state=lambda call: self._post(self._on_call_state, call),
@@ -177,6 +179,7 @@ class JioCallsApp:
         self.settings_store.save(settings)
         self._apply_ring_settings()
         self.sip.set_audio_devices(settings.audio_input_name, settings.audio_output_name)
+        self.sip.set_audio_gains(settings.speaker_gain, settings.mic_gain)
         autostart.set_autostart(settings.auto_start, minimized=settings.start_minimized)
 
     def _set_status(self, key: str, msg: str) -> None:
@@ -292,6 +295,10 @@ class JioCallsApp:
     def _on_call_state(self, call: ActiveCall) -> None:
         name = self.db.lookup_name(call.peer_number)
         label = name or call.peer_number
+        if call.direction == "outgoing" and call.state == "ringing_out":
+            self.ringer.start_ringback()
+        elif call.state == "connected":
+            self.ringer.stop_ring()
         start_ts = call.answered_at if call.answered_at > 0 else call.started_at
         self.window.set_call_active(label, call.state, start_ts)
         self._set_status("incall", f"In call: {label}" if call.state == "connected" else f"Calling {label}...")

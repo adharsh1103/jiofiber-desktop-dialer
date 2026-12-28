@@ -72,7 +72,7 @@ def generate_ringtone(out_path: Path) -> None:
         buf[idx:end] += wave_data[: end - idx]
 
     peak = float(np.max(np.abs(buf))) or 1.0
-    pcm = np.clip((buf / peak) * 0.72 * 32767.0, -32767, 32767).astype(np.int16)
+    pcm = np.clip((buf / peak) * 0.96 * 32767.0, -32767, 32767).astype(np.int16)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(out_path), "wb") as wf:

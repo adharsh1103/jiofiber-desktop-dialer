@@ -165,6 +165,16 @@ def unpack_rtp_packet(data: bytes) -> tuple[int, int, int, int, bytes] | None:
 # Audio device enumeration
 # ---------------------------------------------------------------------------
 
+def _apply_gain_soft_limit(pcm16: np.ndarray, gain: float) -> np.ndarray:
+    """Amplify int16 PCM smoothly using tanh soft-limiting to prevent harsh clipping."""
+    if abs(gain - 1.0) < 0.01 or pcm16.size == 0:
+        return pcm16
+    x = (pcm16.astype(np.float32) / 32768.0) * float(gain)
+    # Linear up to 0.75, smooth tanh knee approaching 0.99.
+    y = np.where(np.abs(x) <= 0.75, x, np.tanh(x * 1.15))
+    return np.clip(y * 32767.0, -32767.0, 32767.0).astype(np.int16)
+
+
 def list_audio_devices() -> tuple[list[str], list[str]]:
     """Return (input_device_names, output_device_names)."""
     if sd is None:
@@ -214,6 +224,8 @@ class RtpMediaSession:
         payload_type: int = PAYLOAD_PCMU,
         input_device: str = "",
         output_device: str = "",
+        speaker_gain: float = 2.5,
+        mic_gain: float = 1.5,
     ) -> None:
         self.local_port = local_port
         self.remote_ip = remote_ip
@@ -221,6 +233,8 @@ class RtpMediaSession:
         self.payload_type = payload_type if payload_type in (PAYLOAD_PCMU, PAYLOAD_PCMA) else PAYLOAD_PCMU
         self.input_device = input_device
         self.output_device = output_device
+        self.speaker_gain = float(max(0.5, min(4.0, speaker_gain)))
+        self.mic_gain = float(max(0.5, min(3.0, mic_gain)))
 
         self.muted = False
         self.on_hold = False
@@ -331,16 +345,17 @@ class RtpMediaSession:
                 log.debug("RTP rx error: %s", exc)
 
     def _audio_callback(self, indata, outdata, frames, _time_info, _status) -> None:  # noqa: ANN001
-        # Output (received audio)
+        # Output (received audio) with soft-knee gain boost for clear laptop speakers.
         if self.on_hold or not self._rx_queue:
             outdata.fill(0)
         else:
             pcm = self._rx_queue.popleft()
-            if pcm.size >= frames:
-                outdata[:, 0] = pcm[:frames]
+            boosted = _apply_gain_soft_limit(pcm, self.speaker_gain)
+            if boosted.size >= frames:
+                outdata[:, 0] = boosted[:frames]
             else:
-                outdata[: pcm.size, 0] = pcm
-                outdata[pcm.size :, 0] = 0
+                outdata[: boosted.size, 0] = boosted
+                outdata[boosted.size :, 0] = 0
 
         # Input (transmit audio)
         if self._sock is None or self.on_hold:
@@ -354,7 +369,8 @@ class RtpMediaSession:
                 if self.muted:
                     pcm_tx = np.zeros(frames, dtype=np.int16)
                 else:
-                    pcm_tx = np.asarray(indata[:, 0], dtype=np.int16)
+                    raw_tx = np.asarray(indata[:, 0], dtype=np.int16)
+                    pcm_tx = _apply_gain_soft_limit(raw_tx, self.mic_gain)
 
                 payload = (
                     encode_pcmu(pcm_tx)

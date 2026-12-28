@@ -54,15 +54,32 @@ def _synthesize_fallback_ring(sample_rate: int = 24000) -> tuple[np.ndarray, int
     return np.concatenate([tone.astype(np.float32), silence]), sample_rate
 
 
+def _synthesize_ringback(sample_rate: int = 24000) -> tuple[np.ndarray, int]:
+    """Standard Indian/UK-style dual-ring outgoing ringback tone (400+450 Hz)."""
+    def burst(sec: float) -> np.ndarray:
+        n = int(sample_rate * sec)
+        t = np.linspace(0, sec, n, endpoint=False)
+        tone = 0.28 * (np.sin(2 * np.pi * 400.0 * t) + np.sin(2 * np.pi * 450.0 * t))
+        fade = max(1, int(sample_rate * 0.015))
+        tone[:fade] *= np.linspace(0.0, 1.0, fade)
+        tone[-fade:] *= np.linspace(1.0, 0.0, fade)
+        return tone.astype(np.float32)
+
+    on = burst(0.4)
+    gap = np.zeros(int(sample_rate * 0.2), dtype=np.float32)
+    off = np.zeros(int(sample_rate * 2.0), dtype=np.float32)
+    return np.concatenate([on, gap, on, off]), sample_rate
+
+
 class RingManager:
-    """Plays a looping ringtone asynchronously on the chosen speaker."""
+    """Plays looping incoming ringtone or outgoing ringback on the chosen speaker."""
 
     def __init__(self) -> None:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self.enabled = True
-        self.volume = 0.85
+        self.volume = 0.95
         self.output_device = ""
         self.custom_wav = ""
 
@@ -78,9 +95,22 @@ class RingManager:
             self._stop.clear()
             self._thread = threading.Thread(
                 target=self._loop,
-                args=(once,),
+                args=(once, False),
                 daemon=True,
                 name="ringtone-player",
+            )
+            self._thread.start()
+
+    def start_ringback(self) -> None:
+        """Play outgoing ringback tone while waiting for the remote party to pick up."""
+        self.stop_ring()
+        with self._lock:
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._loop,
+                args=(False, True),
+                daemon=True,
+                name="ringback-player",
             )
             self._thread.start()
 
@@ -108,11 +138,12 @@ class RingManager:
             return loaded
         return _synthesize_fallback_ring()
 
-    def _loop(self, once: bool) -> None:
+    def _loop(self, once: bool, is_ringback: bool = False) -> None:
         if sd is None:
             return
-        samples, rate = self._get_audio()
-        scaled = np.clip(samples * float(max(0.0, min(1.0, self.volume))), -1.0, 1.0)
+        samples, rate = _synthesize_ringback() if is_ringback else self._get_audio()
+        eff_vol = min(1.0, max(0.0, self.volume)) if not is_ringback else 0.72
+        scaled = np.clip(samples * float(eff_vol), -1.0, 1.0)
         dev_idx = resolve_device_index(self.output_device, "output")
 
         while not self._stop.is_set():
@@ -126,7 +157,7 @@ class RingManager:
                         pass
                     return
             except Exception as exc:
-                log.warning("Ringtone playback error: %s", exc)
+                log.warning("Ringtone/ringback playback error: %s", exc)
                 return
             if once:
                 return
