@@ -215,6 +215,31 @@ def test_autostart_command_contains_minimized_flag():
     assert "--minimized" not in autostart.build_startup_command(minimized=False)
 
 
+def test_bridge_path_uses_stable_copy_when_frozen(tmp_path: Path):
+    """Frozen PyInstaller builds must copy b2bua_msvc.exe to a stable path (no _MEI re-prompts)."""
+    from jiocalls import paths
+
+    mei = tmp_path / "_MEI99999" / "third_party" / "bin"
+    mei.mkdir(parents=True)
+    bundled = mei / "b2bua_msvc.exe"
+    bundled.write_bytes(b"FAKE_B2BUA_BYTES_V1")
+
+    appdata = tmp_path / "appdata"
+    exe_dir = tmp_path / "exedir"
+    exe_dir.mkdir()
+
+    with (
+        patch.object(paths, "is_frozen", return_value=True),
+        patch.object(paths, "bundle_root", return_value=tmp_path / "_MEI99999"),
+        patch.object(paths, "executable_dir", return_value=exe_dir),
+        patch.object(paths, "app_data_dir", return_value=appdata),
+    ):
+        resolved = paths.bridge_executable_path()
+        assert resolved == appdata / "bin" / "b2bua_msvc.exe"
+        assert "_MEI" not in str(resolved)
+        assert resolved.read_bytes() == b"FAKE_B2BUA_BYTES_V1"
+
+
 # ---------------------------------------------------------------------------
 # Full SIP loopback call state machines
 # ---------------------------------------------------------------------------

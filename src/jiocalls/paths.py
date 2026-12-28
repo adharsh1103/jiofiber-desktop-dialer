@@ -30,15 +30,44 @@ def asset_path(name: str) -> Path:
 
 
 def bridge_executable_path() -> Path:
-    candidates = [
-        bundle_root() / "third_party" / "bin" / "b2bua_msvc.exe",
-        executable_dir() / "b2bua_msvc.exe",
-        executable_dir() / "third_party" / "bin" / "b2bua_msvc.exe",
-    ]
-    for path in candidates:
+    """Return a STABLE path for b2bua_msvc.exe so Windows Firewall doesn't re-prompt.
+
+    PyInstaller --onefile extracts bundled files into a new random %TEMP%\\_MEIxxxxx
+    folder on every launch, causing Windows Firewall to treat b2bua_msvc.exe as a
+    brand-new app every time JioCalls opens. When running frozen, we copy it once
+    to %APPDATA%\\JioCalls\\bin\\b2bua_msvc.exe (updating only if bytes differ).
+    """
+    import shutil
+
+    # 1. Prefer a co-located binary next to JioCalls.exe (stable across launches).
+    beside_exe = executable_dir() / "b2bua_msvc.exe"
+    if beside_exe.exists():
+        return beside_exe
+
+    bundled = bundle_root() / "third_party" / "bin" / "b2bua_msvc.exe"
+    if is_frozen() and bundled.exists():
+        stable_dir = app_data_dir() / "bin"
+        stable_dir.mkdir(parents=True, exist_ok=True)
+        stable_exe = stable_dir / "b2bua_msvc.exe"
+        try:
+            needs_copy = (
+                not stable_exe.exists()
+                or stable_exe.stat().st_size != bundled.stat().st_size
+            )
+            if needs_copy:
+                tmp = stable_exe.with_suffix(".tmp")
+                shutil.copy2(bundled, tmp)
+                tmp.replace(stable_exe)
+            return stable_exe
+        except OSError:
+            # If currently running/locked, fall back cleanly to the existing stable file.
+            if stable_exe.exists():
+                return stable_exe
+
+    for path in (bundled, executable_dir() / "third_party" / "bin" / "b2bua_msvc.exe"):
         if path.exists():
             return path
-    return candidates[0]
+    return bundled
 
 
 def app_data_dir() -> Path:
