@@ -1,0 +1,49 @@
+# Secrets & JioFiber credentials (NEVER commit)
+.env
+*.env
+.env.*
+*creds*
+*credentials*
+*provisioning*.xml
+*.dpapi
+*.pem
+*.key
+token.json
+client_secret*.json
+google_client_secret*.json
+
+# Local runtime data & logs
+data/
+logs/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+
+# Third-party downloaded binaries (fetched reproducibly via scripts/fetch_bridge.ps1)
+third_party/bin/*.exe
+third_party/bin/*.dll
+
+# Python / virtualenv / testing
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# PyInstaller & Inno Setup build outputs
+build/
+dist/
+installer_out/
+*.spec
+*.spec.bak
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
