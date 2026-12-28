@@ -15,14 +15,13 @@ A simple, friendly Windows desktop softphone for **JioFiber / AirFiber Wi-Fi voi
 - **Private & Secure Local Storage**: Your JioFiber SIP credentials and Google token are encrypted with **Windows DPAPI** (`%APPDATA%\JioCalls\`) — bound to your Windows user profile and never stored in plaintext or committed to Git.
 
 ## Download & Install on Another Laptop
-Because this repository is **private**, anyone downloading the app needs access to it (either signed into your GitHub account, or added as a collaborator under **Settings → Collaborators**).
+Because this repository is **public**, anyone can download the latest release directly (no GitHub sign-in required).
 
-1. Sign in to GitHub on the other Windows laptop.
-2. Open the latest release: [Releases → Latest](https://github.com/adharsh1103/jio-calls/releases/latest)
-3. Download **`JioCallsSetup.exe`** (recommended one-click installer, no admin rights required) — or **`JioCalls.exe`** for portable use.
-4. Connect the laptop to your **JioFiber Wi-Fi** and run `JioCallsSetup.exe` (if Windows SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway**).
-5. When Windows Firewall prompts once, allow access on **Private networks** so incoming calls can reach your laptop.
-6. Follow the **4-step Setup Wizard**:
+1. Open the latest release: [Releases → Latest](https://github.com/adharsh1103/jiofiber-desktop-dialer/releases/latest)
+2. Download **`JioCallsSetup.exe`** (recommended one-click installer, no admin rights required) — or **`JioCalls.exe`** for portable use.
+3. Connect the laptop to your **JioFiber Wi-Fi** and run `JioCallsSetup.exe` (if Windows SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway**).
+4. When Windows Firewall prompts once, allow access on **Private networks** so incoming calls can reach your laptop.
+5. Follow the **4-step Setup Wizard**:
    - Auto-detects your JioFiber router (`192.168.29.1`).
    - Sends an **SMS OTP** to your registered Jio mobile number.
    - Optional: Import your **Google Contacts** CSV / vCard from `contacts.google.com`.

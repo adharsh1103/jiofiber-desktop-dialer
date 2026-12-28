@@ -1,5 +1,5 @@
 param(
-    [string]$RepoName = "jio-calls",
+    [string]$RepoName = "jiofiber-desktop-dialer",
     [switch]$CreateRelease
 )
 
