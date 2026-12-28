@@ -14,17 +14,24 @@ A simple, friendly Windows desktop softphone for **JioFiber / AirFiber Wi-Fi voi
   - **Optional Live Google Sync**: Supply your own Google OAuth Desktop `client_secret.json` in Settings to sync directly via the Google People API.
 - **Private & Secure Local Storage**: Your JioFiber SIP credentials and Google token are encrypted with **Windows DPAPI** (`%APPDATA%\JioCalls\`) — bound to your Windows user profile and never stored in plaintext or committed to Git.
 
-## Quick Start (End Users)
-1. Connect your laptop to your **JioFiber Wi-Fi**.
-2. Run **`JioCallsSetup.exe`** (one-click install, no admin prompt).
-3. Follow the friendly **4-step Setup Wizard**:
+## Download & Install on Another Laptop
+Because this repository is **private**, anyone downloading the app needs access to it (either signed into your GitHub account, or added as a collaborator under **Settings → Collaborators**).
+
+1. Sign in to GitHub on the other Windows laptop.
+2. Open the latest release: [Releases → Latest](https://github.com/adharsh1103/jio-calls/releases/latest)
+3. Download **`JioCallsSetup.exe`** (recommended one-click installer, no admin rights required) — or **`JioCalls.exe`** for portable use.
+4. Connect the laptop to your **JioFiber Wi-Fi** and run `JioCallsSetup.exe` (if Windows SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway**).
+5. When Windows Firewall prompts once, allow access on **Private networks** so incoming calls can reach your laptop.
+6. Follow the **4-step Setup Wizard**:
    - Auto-detects your JioFiber router (`192.168.29.1`).
    - Sends an **SMS OTP** to your registered Jio mobile number.
-   - Optional: Import your **Google Contacts** CSV / vCard.
+   - Optional: Import your **Google Contacts** CSV / vCard from `contacts.google.com`.
    - Test your ringtone and click **Finish & Open**.
 
+*(Note: Each laptop gets its own deterministic virtual MAC and DPAPI-encrypted credentials in `%APPDATA%\JioCalls\`, so you don't need to copy any config files between laptops.)*
+
 ## How It Works
-JioFiber's router uses a local IMS TLS proxy (port `5068`), mandatory `+sip.instance` headers, and **AMR-WB / AMR-NB** codecs. `JioCalls.exe` silently manages the lightweight MIT-licensed `b2bua_msvc.exe` bridge ([`sidhantjohnaind/sipserver`](https://github.com/sidhantjohnaind/sipserver)) on loopback (`127.0.0.1:5061`) inside a Windows Job Object, while handling all UI, ringing, contacts, call history, sleep/wake recovery, and G.711 audio locally.
+JioFiber's router uses a local IMS TLS proxy (port `5068`), mandatory `+sip.instance` headers, and **AMR-WB / AMR-NB** codecs. `JioCalls.exe` silently manages the lightweight MIT-licensed `b2bua_msvc.exe` bridge ([`sidhantjohnaind/sipserver`](https://github.com/sidhantjohnaind/sipserver)) on loopback (`127.0.0.1:5061`) inside a Windows Job Object, plus a built-in local **SIP-TLS relay** (`127.0.0.1:15068` / LAN `:5069`) with a self-signed RSA-2048 cert so routers like `JCOW411/JUICEJFV-2.2` can deliver incoming calls and real caller IDs (`P-Asserted-Identity` / `From`) cleanly. It also provides outgoing ringback (`400+450 Hz`), soft-limited speaker/mic boost sliders, sleep/wake auto-reconnect, contacts, and call history locally.
 
 ## Building From Source
 ```powershell
