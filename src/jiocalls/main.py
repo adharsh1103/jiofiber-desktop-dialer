@@ -123,6 +123,9 @@ class JioCallsApp:
             on_close_to_tray=self._minimize_to_tray,
         )
         self.window.set_credentials_info(self.creds)
+        self.window.report_callback_exception = lambda exc, val, tb: log.error(
+            "Tk callback exception", exc_info=(exc, val, tb)
+        )
 
         # Ensure login auto-start matches user setting (defaults to ON).
         if self.settings.onboarding_completed:
