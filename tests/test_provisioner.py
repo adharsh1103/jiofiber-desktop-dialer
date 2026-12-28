@@ -7,8 +7,10 @@ import pytest
 from jiocalls.provisioner import (
     JioFiberProvisioner,
     ProvisioningError,
+    _extract_juice_cookie,
     mac_from_hostname,
     parse_provisioning_xml,
+    parse_raw_http_response,
     sanitize_hostname,
     uuid_from_mac,
 )
@@ -100,3 +102,23 @@ def test_two_step_otp_flow_mocked():
     creds = prov.verify_otp_and_provision(challenge, "123456")
     assert creds.password == "dummy_sip_secret_123"
     assert creds.is_valid()
+
+
+def test_parse_raw_http_response_handles_double_cr_and_cookie():
+    # Exact malformed header style returned by JioFiber JCOW411/JUICEJFV-2.2.
+    raw = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: text/plain\r\n"
+        b"x-amn: +91******01\r\r\n"
+        b"Set-Cookie:  WITRCSeConfigCookie=deadbeef-1111-2222-3333-444455556666\r\r\n"
+        b"Server: JCOW411/JUICEJFV-2.2\r\n"
+        b"\r\n"
+        b"OK"
+    )
+    status, headers, body = parse_raw_http_response(raw)
+    assert status == 200
+    assert body == "OK"
+    assert headers["x-amn"] == "+91******01"
+    cookie = _extract_juice_cookie(headers["set-cookie"])
+    assert cookie == "WITRCSeConfigCookie=deadbeef-1111-2222-3333-444455556666"
+

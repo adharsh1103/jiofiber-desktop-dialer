@@ -633,11 +633,12 @@ class MainWindow(ctk.CTk):
             try:
                 count, ts = sync_google_contacts(self.db)
             except Exception as exc:
+                err_msg = str(exc)
                 self.after(
                     0,
-                    lambda: (
+                    lambda msg=err_msg: (
                         self._contacts_info_lbl.configure(text="Google sync failed."),
-                        messagebox.showerror("Google Sync Error", str(exc), parent=self),
+                        messagebox.showerror("Google Sync Error", msg, parent=self),
                     ),
                 )
                 return
@@ -645,12 +646,12 @@ class MainWindow(ctk.CTk):
             self._on_settings_changed(self.settings)
             self.after(
                 0,
-                lambda: (
+                lambda c=count: (
                     self.refresh_contacts(),
                     self._refresh_settings_labels(),
                     messagebox.showinfo(
                         "Google Sync Complete",
-                        f"Synced {count} phone number(s) from Google Contacts.",
+                        f"Synced {c} phone number(s) from Google Contacts.",
                         parent=self,
                     ),
                 ),

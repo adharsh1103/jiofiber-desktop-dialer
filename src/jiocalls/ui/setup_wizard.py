@@ -261,9 +261,14 @@ class SetupWizard(ctk.CTkToplevel):
             try:
                 challenge = self._provisioner.request_otp(gw)
             except ProvisioningError as exc:
-                self.after(0, lambda: self._on_otp_send_fail(str(exc)))
+                err = str(exc)
+                self.after(0, lambda e=err: self._on_otp_send_fail(e))
                 return
-            self.after(0, lambda: self._on_otp_send_ok(challenge))
+            except Exception as exc:
+                err = f"Unexpected error requesting OTP: {exc}"
+                self.after(0, lambda e=err: self._on_otp_send_fail(e))
+                return
+            self.after(0, lambda c=challenge: self._on_otp_send_ok(c))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -296,9 +301,14 @@ class SetupWizard(ctk.CTkToplevel):
             try:
                 creds = self._provisioner.verify_otp_and_provision(challenge, code)
             except ProvisioningError as exc:
-                self.after(0, lambda: self._on_verify_fail(str(exc)))
+                err = str(exc)
+                self.after(0, lambda e=err: self._on_verify_fail(e))
                 return
-            self.after(0, lambda: self._on_verify_ok(creds))
+            except Exception as exc:
+                err = f"Unexpected error verifying OTP: {exc}"
+                self.after(0, lambda e=err: self._on_verify_fail(e))
+                return
+            self.after(0, lambda cr=creds: self._on_verify_ok(cr))
 
         threading.Thread(target=worker, daemon=True).start()
 

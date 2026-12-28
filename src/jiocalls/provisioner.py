@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 import platform
 import re
+import socket
+import ssl
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -23,6 +25,132 @@ log = logging.getLogger(__name__)
 
 # JioFiber routers use a self-signed certificate on the local LAN IP (:8443).
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
+def _decode_chunked(body: bytes) -> bytes:
+    """Decode HTTP/1.1 Transfer-Encoding: chunked body cleanly."""
+    out = bytearray()
+    pos = 0
+    while pos < len(body):
+        end = body.find(b"\r\n", pos)
+        if end == -1:
+            end = body.find(b"\n", pos)
+            if end == -1:
+                break
+            sep_len = 1
+        else:
+            sep_len = 2
+        size_token = body[pos:end].split(b";", 1)[0].strip()
+        if not size_token:
+            break
+        try:
+            chunk_size = int(size_token, 16)
+        except ValueError:
+            break
+        if chunk_size == 0:
+            break
+        pos = end + sep_len
+        out.extend(body[pos : pos + chunk_size])
+        pos += chunk_size
+        if body[pos : pos + 2] == b"\r\n":
+            pos += 2
+        elif body[pos : pos + 1] == b"\n":
+            pos += 1
+    return bytes(out)
+
+
+def parse_raw_http_response(raw_data: bytes) -> tuple[int, dict[str, str], str]:
+    """Parse HTTP response tolerating JioFiber router quirks (e.g. \\r\\r\\n before Set-Cookie)."""
+    if not raw_data:
+        return 0, {}, ""
+    # Normalize malformed CRLF variants such as \r\r\n emitted by JCOW411/JUICEJFV-2.2.
+    normalized = raw_data.replace(b"\r\r\n", b"\r\n")
+    sep = b"\r\n\r\n"
+    idx = normalized.find(sep)
+    if idx != -1:
+        head_bytes, body_bytes = normalized[:idx], normalized[idx + 4 :]
+    else:
+        idx = normalized.find(b"\n\n")
+        if idx == -1:
+            return 0, {}, normalized.decode("utf-8", errors="replace")
+        head_bytes, body_bytes = normalized[:idx], normalized[idx + 2 :]
+
+    head_lines = head_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
+    status_code = 0
+    if head_lines:
+        parts = head_lines[0].split(b" ", 2)
+        if len(parts) >= 2:
+            try:
+                status_code = int(parts[1])
+            except ValueError:
+                status_code = 0
+
+    headers: dict[str, str] = {}
+    for line in head_lines[1:]:
+        if b":" not in line:
+            continue
+        k, v = line.split(b":", 1)
+        headers[k.decode("latin-1").strip().lower()] = v.decode("latin-1").strip()
+
+    if headers.get("transfer-encoding", "").lower() == "chunked":
+        body_bytes = _decode_chunked(body_bytes)
+
+    return status_code, headers, body_bytes.decode("utf-8", errors="replace")
+
+
+def raw_https_get(
+    host: str,
+    port: int,
+    path_with_query: str,
+    headers: dict[str, str] | None = None,
+    timeout: float = 10.0,
+) -> tuple[int, dict[str, str], str]:
+    """Perform a raw TLS HTTP/1.1 GET bypassing urllib3 strict header parsing."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+
+    raw_sock = socket.create_connection((host, port), timeout=timeout)
+    raw_sock.settimeout(timeout)
+    tls_sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+    try:
+        lines = [
+            f"GET {path_with_query} HTTP/1.1",
+            f"Host: {host}",
+            "User-Agent: JSEAndrd-1.0",
+            "Connection: close",
+        ]
+        if headers:
+            for k, v in headers.items():
+                if k.lower() not in ("host", "connection", "user-agent"):
+                    lines.append(f"{k}: {v}")
+        lines.extend(["", ""])
+        tls_sock.sendall("\r\n".join(lines).encode("latin-1"))
+
+        chunks: list[bytes] = []
+        while True:
+            chunk = tls_sock.recv(4096)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        try:
+            tls_sock.close()
+        except OSError:
+            pass
+
+    return parse_raw_http_response(b"".join(chunks))
+
+
+def _extract_juice_cookie(set_cookie_header: str) -> str:
+    """Extract 'WITRCSeConfigCookie=<value>' from a Set-Cookie header value."""
+    if not set_cookie_header:
+        return ""
+    first_pair = set_cookie_header.split(";", 1)[0].strip()
+    m = re.search(r"WITRCSeConfigCookie\s*=\s*([^\s;,]+)", set_cookie_header, re.IGNORECASE)
+    if m:
+        return f"WITRCSeConfigCookie={m.group(1)}"
+    return first_pair
 
 
 class ProvisioningError(RuntimeError):
@@ -179,9 +307,39 @@ def parse_provisioning_xml(
 class JioFiberProvisioner:
     """Two-step OTP provisioning client for JioFiber / AirFiber routers."""
 
-    def __init__(self, session: requests.Session | None = None, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        session: requests.Session | None = None,
+        timeout: float = 10.0,
+        raw_get_fn=None,
+    ) -> None:
+        self._use_session = session is not None
         self.session = session or requests.Session()
         self.timeout = timeout
+        self._raw_get = raw_get_fn or raw_https_get
+
+    def _https_get(
+        self,
+        host: str,
+        path_with_query: str,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, str], str]:
+        if self._use_session:
+            url = f"https://{host}:8443{path_with_query}"
+            resp = self.session.get(
+                url,
+                headers=headers or {"User-Agent": "JSEAndrd-1.0"},
+                verify=False,
+                timeout=self.timeout,
+            )
+            norm_headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+            if "WITRCSeConfigCookie" in resp.cookies:
+                norm_headers.setdefault(
+                    "set-cookie",
+                    f"WITRCSeConfigCookie={resp.cookies.get('WITRCSeConfigCookie')}",
+                )
+            return resp.status_code, norm_headers, resp.text
+        return self._raw_get(host, 8443, path_with_query, headers=headers, timeout=self.timeout)
 
     def fetch_account_info(self, gateway_ip: str) -> dict[str, Any]:
         try:
@@ -209,13 +367,12 @@ class JioFiberProvisioner:
         account = self.fetch_account_info(gw)
         msisdn = str(account.get("msisdn", ""))
 
-        url = f"https://{gw}:8443/?{_build_query_params(hostname, mac, include_add=True)}"
+        path = f"/?{_build_query_params(hostname, mac, include_add=True)}"
         try:
-            resp = self.session.get(
-                url,
+            status_code, headers, _body = self._https_get(
+                gw,
+                path,
                 headers={"User-Agent": "JSEAndrd-1.0"},
-                verify=False,
-                timeout=self.timeout,
             )
         except Exception as exc:
             raise ProvisioningError(
@@ -223,20 +380,20 @@ class JioFiberProvisioner:
                 "Make sure your laptop is connected to your JioFiber Wi-Fi."
             ) from exc
 
-        if resp.status_code != 200:
+        if status_code != 200:
             raise ProvisioningError(
-                f"Router rejected the OTP request (HTTP {resp.status_code}). "
+                f"Router rejected the OTP request (HTTP {status_code}). "
                 "Check that you are on your home JioFiber Wi-Fi."
             )
 
-        cookie_val = ""
-        if "WITRCSeConfigCookie" in resp.cookies:
-            cookie_val = f"WITRCSeConfigCookie={resp.cookies.get('WITRCSeConfigCookie')}"
-        elif "Set-Cookie" in resp.headers:
-            raw_cookie = resp.headers["Set-Cookie"]
-            cookie_val = raw_cookie.split(";", 1)[0].strip()
+        cookie_val = _extract_juice_cookie(headers.get("set-cookie", ""))
+        if not cookie_val:
+            raise ProvisioningError(
+                "Router did not return a session cookie (WITRCSeConfigCookie). "
+                "Please try sending OTP again."
+            )
 
-        masked_mobile = resp.headers.get("x-amn", "").strip()
+        masked_mobile = headers.get("x-amn", "").strip()
         return OtpChallenge(
             gateway_ip=gw,
             hostname=hostname,
@@ -261,45 +418,41 @@ class JioFiberProvisioner:
         if challenge.cookie:
             headers["Cookie"] = challenge.cookie
 
-        otp_url = f"https://{challenge.gateway_ip}:8443/?OTP={quote(otp)}"
+        otp_path = f"/?OTP={quote(otp)}"
         try:
-            otp_resp = self.session.get(
-                otp_url,
+            otp_status, _otp_headers, otp_body = self._https_get(
+                challenge.gateway_ip,
+                otp_path,
                 headers=headers,
-                verify=False,
-                timeout=self.timeout,
             )
         except Exception as exc:
             raise ProvisioningError("Lost connection to the JioFiber router while verifying OTP.") from exc
 
-        if otp_resp.status_code != 200:
+        if otp_status != 200:
+            log.warning("OTP verify returned HTTP %s (body=%r)", otp_status, otp_body[:200])
             raise ProvisioningError(
-                f"OTP verification failed (HTTP {otp_resp.status_code}). "
-                "Please double-check the code or request a new OTP."
+                f"OTP verification failed (HTTP {otp_status}). "
+                "Please double-check the latest code or click Resend OTP."
             )
 
-        cfg_url = (
-            f"https://{challenge.gateway_ip}:8443/?"
-            f"{_build_query_params(challenge.hostname, challenge.mac_address, include_add=False)}"
-        )
+        cfg_path = f"/?{_build_query_params(challenge.hostname, challenge.mac_address, include_add=False)}"
         try:
-            cfg_resp = self.session.get(
-                cfg_url,
+            cfg_status, _cfg_headers, cfg_body = self._https_get(
+                challenge.gateway_ip,
+                cfg_path,
                 headers=headers,
-                verify=False,
-                timeout=self.timeout,
             )
         except Exception as exc:
             raise ProvisioningError("Failed to download SIP settings from the router.") from exc
 
-        if cfg_resp.status_code != 200 or not cfg_resp.text.strip():
+        if cfg_status != 200 or not cfg_body.strip():
             raise ProvisioningError(
-                f"Router did not return SIP settings (HTTP {cfg_resp.status_code}). "
+                f"Router did not return SIP settings (HTTP {cfg_status}). "
                 "The OTP may have expired—please try again."
             )
 
         return parse_provisioning_xml(
-            cfg_resp.text,
+            cfg_body,
             hostname=challenge.hostname,
             mac_address=challenge.mac_address,
             uuid=challenge.uuid,
