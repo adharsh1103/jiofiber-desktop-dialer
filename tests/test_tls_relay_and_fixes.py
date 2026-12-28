@@ -195,3 +195,104 @@ def test_extract_caller_id_and_bridge_consume():
     mgr._record_incoming_caller("+919876543210")
     assert mgr.consume_incoming_caller() == "+919876543210"
     assert mgr.consume_incoming_caller() == ""  # consumed once
+
+
+def test_sip_in_dialog_reinvite_updates_sdp_and_keeps_call_connected():
+    """Verify PJSIP codec-lock re-INVITE does NOT reset the call or trigger a new ring."""
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.bind(("127.0.0.1", 0))
+    server.settimeout(2.0)
+    proxy_port = server.getsockname()[1]
+
+    incoming_count = 0
+    responses: list[tuple[str, int]] = []
+    bye_seen = threading.Event()
+    incoming_seen = threading.Event()
+    stop_rx = threading.Event()
+
+    def recv_loop():
+        while not stop_rx.is_set():
+            try:
+                data, _ = server.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            msg = parse_sip_message(data)
+            if not msg:
+                continue
+            if not msg.is_request:
+                responses.append((msg.header("cseq"), msg.status_code))
+            elif msg.method == "BYE":
+                bye_seen.set()
+
+    threading.Thread(target=recv_loop, daemon=True).start()
+
+    def on_in(_call):
+        nonlocal incoming_count
+        incoming_count += 1
+        incoming_seen.set()
+
+    client = LocalSipClient(
+        proxy_host="127.0.0.1",
+        proxy_port=proxy_port,
+        local_sip_port=0,
+        local_rtp_port=53310,
+        on_incoming_call=on_in,
+    )
+    try:
+        client.start()
+        dest = ("127.0.0.1", client.local_sip_port)
+        sdp1 = (
+            "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=pjsip\r\n"
+            "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+            "m=audio 4004 RTP/AVP 0 8\r\n"
+        )
+        inv1 = (
+            f"INVITE sip:jiocalls@127.0.0.1:{client.local_sip_port} SIP/2.0\r\n"
+            f"Via: SIP/2.0/UDP 127.0.0.1:{proxy_port};branch=z9hG4bK-a1\r\n"
+            "From: <sip:b2bua@0.0.0.0>;tag=ft1\r\n"
+            "To: <sip:jiocalls@127.0.0.1>\r\n"
+            "Call-ID: dlg-reinv-1\r\n"
+            "CSeq: 1 INVITE\r\n"
+            "Content-Type: application/sdp\r\n"
+            f"Content-Length: {len(sdp1)}\r\n\r\n{sdp1}"
+        )
+        server.sendto(inv1.encode(), dest)
+        assert incoming_seen.wait(timeout=2.0)
+        assert client.answer() is True
+        local_tag = client.current_call.local_tag  # type: ignore[union-attr]
+
+        # Simulate PJSIP codec-lock re-INVITE with same Call-ID, new CSeq, new RTP port.
+        sdp2 = (
+            "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=pjsip\r\n"
+            "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+            "m=audio 4006 RTP/AVP 0\r\n"
+        )
+        reinv = (
+            f"INVITE sip:jiocalls@127.0.0.1:{client.local_sip_port} SIP/2.0\r\n"
+            f"Via: SIP/2.0/UDP 127.0.0.1:{proxy_port};branch=z9hG4bK-a2\r\n"
+            "From: <sip:b2bua@0.0.0.0>;tag=ft1\r\n"
+            f"To: <sip:jiocalls@127.0.0.1>;tag={local_tag}\r\n"
+            "Call-ID: dlg-reinv-1\r\n"
+            "CSeq: 32703 INVITE\r\n"
+            "Content-Type: application/sdp\r\n"
+            f"Content-Length: {len(sdp2)}\r\n\r\n{sdp2}"
+        )
+        server.sendto(reinv.encode(), dest)
+        time.sleep(0.25)
+
+        assert incoming_count == 1  # MUST NOT re-ring!
+        assert client.current_call is not None
+        assert client.current_call.state == "connected"
+        assert client.current_call.remote_rtp == ("127.0.0.1", 4006, 0)
+        assert ("32703 INVITE", 200) in responses
+
+        # Now hangup must send real BYE and stop media!
+        client.hangup()
+        assert bye_seen.wait(timeout=2.0)
+        assert client.current_call is None
+    finally:
+        stop_rx.set()
+        client.stop()
+        server.close()

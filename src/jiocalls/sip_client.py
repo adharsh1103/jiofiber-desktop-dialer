@@ -646,12 +646,44 @@ class LocalSipClient:
 
         if method == "INVITE":
             with self._lock:
-                if self._call is not None and self._call.call_id != call_id and self._call.state != "ended":
-                    busy = True
+                existing = self._call
+                if existing is not None and existing.state != "ended":
+                    if existing.call_id != call_id:
+                        busy = True
+                        is_reinvite = False
+                        is_retransmit = False
+                    elif existing.state == "connected":
+                        busy = False
+                        is_reinvite = True
+                        is_retransmit = False
+                    else:
+                        busy = False
+                        is_reinvite = False
+                        is_retransmit = True
                 else:
                     busy = False
+                    is_reinvite = False
+                    is_retransmit = False
+
             if busy:
                 self._send_response(msg, 486, "Busy Here", to_tag=uuid.uuid4().hex[:8])
+                return
+
+            if is_reinvite and existing is not None:
+                # RFC 3261 in-dialog re-INVITE (e.g. PJSIP locking single codec PCMU).
+                new_sdp = parse_sdp_audio(msg.body)
+                if new_sdp is not None:
+                    existing.remote_rtp = new_sdp
+                    if existing.media is not None:
+                        existing.media.remote_ip, existing.media.remote_port, pt = new_sdp
+                        if pt in (0, 8):
+                            existing.media.payload_type = pt
+                sdp = build_sdp("127.0.0.1", self.local_rtp_port, send_only=existing.on_hold)
+                self._send_response(msg, 200, "OK", to_tag=existing.local_tag, sdp=sdp)
+                return
+
+            if is_retransmit and existing is not None:
+                self._send_response(msg, 180, "Ringing", to_tag=existing.local_tag)
                 return
 
             caller = extract_sip_user(msg.header("from"))
