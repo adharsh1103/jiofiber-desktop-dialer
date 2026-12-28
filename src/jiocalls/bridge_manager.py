@@ -137,7 +137,7 @@ class BridgeManager:
             self._emit_status("starting", "Connecting to JioFiber router...")
             try:
                 self._proc = subprocess.Popen(
-                    [str(self.bridge_path), "--env", str(self.env_path)],
+                    [str(self.bridge_path), "--console", "--env", str(self.env_path)],
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
@@ -213,17 +213,26 @@ class BridgeManager:
 
     def _inspect_line(self, line: str, already_reauth: bool) -> None:
         low = line.lower()
-        # Upstream registration succeeded (common PJSIP log formats).
-        if re.search(r"status\s*=\s*200\b", low) or "registration success" in low or "registered (status=200)" in low:
+        # Exact strings emitted by b2bua.cpp on_reg_state() and PJSIP logs.
+        if (
+            "registered with jio ims" in low
+            or re.search(r"reg status:\s*200\b", low)
+            or re.search(r"status\s*=\s*200\b", low)
+            or "registration success" in low
+        ):
             self._emit_status("registered", "Connected to JioFiber line")
-        elif "port" in low and ("occupied" in low or "already in use" in low or "bind" in low and "error" in low):
+        elif "port" in low and ("occupied" in low or "already in use" in low or ("bind" in low and "error" in low)):
             self._emit_status("error", "Local SIP port 5061 is already in use by another app.")
-        elif ("403" in low and ("forbidden" in low or "status=403" in low or "otp" in low)) or "re-authentication required" in low:
+        elif (
+            re.search(r"reg status:\s*403\b", low)
+            or ("403" in low and ("forbidden" in low or "status=403" in low or "otp" in low))
+            or "re-authentication required" in low
+        ):
             self._emit_status("reauth", "JioFiber asked for a fresh OTP verification.")
             if not already_reauth and self._on_reauth_required:
                 try:
                     self._on_reauth_required("Your JioFiber router rotated its SIP password. Please verify OTP again.")
                 except Exception:
                     log.exception("on_reauth_required callback failed")
-        elif "upstream account not registered" in low or "503" in low and "upstream" in low:
+        elif "upstream account not registered" in low or ("503" in low and "upstream" in low):
             self._emit_status("starting", "Waiting for JioFiber line registration...")

@@ -104,6 +104,9 @@ class IncomingCallPopup(ctk.CTkToplevel):
 
         self.bind("<Return>", lambda _e: self._answer())
         self.bind("<Escape>", lambda _e: self._decline())
+        self.update_idletasks()
+        self.deiconify()
+        self.attributes("-topmost", True)
         self.lift()
         self.focus_force()
 

@@ -926,7 +926,17 @@ class MainWindow(ctk.CTk):
             text_color=("#DC2626", "#F87171"),
             command=self._disconnect_google_clicked,
         )
-        self._google_disconnect_btn.pack(fill="x", padx=16, pady=(0, 12))
+        self._google_disconnect_btn.pack(fill="x", padx=16, pady=(0, 6))
+
+        ctk.CTkButton(
+            s_google,
+            text="How to Export / Connect Google Contacts",
+            height=28,
+            fg_color="transparent",
+            hover_color=("#E2E8F0", "#334155"),
+            text_color=("#2563EB", "#60A5FA"),
+            command=self._show_google_help,
+        ).pack(fill="x", padx=16, pady=(0, 12))
 
         ctk.CTkLabel(
             scroll,
@@ -959,6 +969,21 @@ class MainWindow(ctk.CTk):
         self.settings.google_last_sync = ""
         self._on_settings_changed(self.settings)
         self._refresh_settings_labels()
+
+    def _show_google_help(self) -> None:
+        messagebox.showinfo(
+            "Google Contacts Guide",
+            "Option 1 — Easiest (1 minute, no setup):\n"
+            "1. Open contacts.google.com in your browser.\n"
+            "2. Click 'Export' on the left menu.\n"
+            "3. Choose 'Google CSV' (or 'vCard') and download.\n"
+            "4. Click 'Import CSV / vCard' in JioCalls.\n\n"
+            "Option 2 — Direct Google Sign-In Sync:\n"
+            "1. Open console.cloud.google.com and enable 'People API'.\n"
+            "2. Create an OAuth Client ID (type: Desktop app) and download the JSON.\n"
+            "3. Click 'Set Google JSON' here, then 'Sync Google' in the Contacts tab.",
+            parent=self,
+        )
 
     def _refresh_settings_labels(self) -> None:
         if not hasattr(self, "_line_info_lbl"):
