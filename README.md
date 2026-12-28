@@ -47,6 +47,13 @@ Pass `-BuildInstaller` if Inno Setup 6 is installed to also produce `installer_o
 ## Security Notes
 Never commit `.env`, `*.dpapi`, `*provisioning*.xml`, `client_secret*.json`, `token.json`, `*.db`, or `logs/`. All are excluded in `.gitignore`.
 
-## Acknowledgements & License
-- Calling bridge binary: [`sidhantjohnaind/sipserver`](https://github.com/sidhantjohnaind/sipserver) (MIT License), built on PJSIP and OpenCORE-AMR, with protocol research pioneered by [JFC-Group](https://github.com/JFC-Group).
-- `JioCalls` source code is released under the [MIT License](LICENSE).
+## Credits, Acknowledgements & License
+`JioCalls` is written **from scratch** (not a fork) — the Windows UI, Setup Wizard, incoming popup, system tray, local SIP/RTP/G.711 engine, outgoing ringback, speaker/mic boost, Google Contacts CSV/vCard & OAuth2 sync, DPAPI credential storage, sleep/wake recovery, local SIP-TLS relay (with real caller-ID extraction), installer, and automated test suite were built specifically for this project.
+
+Full attribution goes to the open-source developers whose work makes JioFiber calling possible:
+- **[`sidhantjohnaind/sipserver`](https://github.com/sidhantjohnaind/sipserver)** (MIT License) — unmodified prebuilt `b2bua_msvc.exe` (v1.4.0) bundled inside `JioCalls.exe` / `JioCallsSetup.exe` as the local loopback SIP B2BUA engine (`127.0.0.1:5061`) handling Jio IMS signaling, `+sip.instance` headers, and AMR-NB/AMR-WB ↔ G.711 transcoding.
+- **[`JFC-Group`](https://github.com/JFC-Group)** (Ankan Pal `@itsyourap` and contributors — [`JFC-SIP-Configuration-Tool`](https://github.com/JFC-Group/JFC-SIP-Configuration-Tool), [`JFC-microsip`](https://github.com/JFC-Group/JFC-microsip), [`JFC-RusTone`](https://github.com/JFC-Group/JFC-RusTone)) — foundational JioFiber/AirFiber JUICE/IMS reverse-engineering, `+sip.instance` format, and raw HTTP header-quirk documentation.
+- **[`ankurpandeyvns/jiofiber-sip-proxy`](https://hub.docker.com/r/ankurpandeyvns/jiofiber-sip-proxy)** & **[`sivatheja10/jiofiber-bridge`](https://github.com/sivatheja10/jiofiber-bridge)** — early JioFiber router API, OTP authorization flow, and SIP bridge research.
+- **[PJSIP / pjproject](https://www.pjsip.org/)** and **[opencore-amr](https://sourceforge.net/projects/opencore-amr/)** — the underlying SIP stack and AMR codecs compiled inside `b2bua_msvc.exe`.
+
+See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the full upstream MIT license text and notices. `JioCalls` source code is released under the [MIT License](LICENSE).
