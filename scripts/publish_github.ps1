@@ -15,6 +15,11 @@ if (-not $GhExe) { $GhExe = "$env:LOCALAPPDATA\Programs\gh\bin\gh.exe" }
 if (-not (Test-Path $GitExe)) { throw "git.exe not found." }
 if (-not (Test-Path $GhExe)) { throw "gh.exe not found." }
 
+# Ensure portable Git and gh are on PATH for gh repo create --push
+$GitDir = Split-Path -Parent $GitExe
+$GhDir = Split-Path -Parent $GhExe
+$env:PATH = "$GitDir;$GhDir;$env:PATH"
+
 # Ensure authenticated with GitHub
 & $GhExe auth status 2>$null
 if ($LASTEXITCODE -ne 0) {
