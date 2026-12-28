@@ -420,8 +420,8 @@ class SipTlsRelay:
                 continue
             except OSError:
                 break
-            # Only accept inbound TLS from the local JioFiber router subnet (or localhost for tests).
-            if addr[0] != self.router_host and not addr[0].startswith("127."):
+            # Only accept inbound TLS from the local JioFiber router (or local host).
+            if addr[0] not in (self.router_host, self.local_ip) and not addr[0].startswith("127."):
                 log.warning("Relay ignored unexpected inbound TLS connection from %s", addr[0])
                 conn.close()
                 continue
@@ -484,6 +484,12 @@ class SipTlsRelay:
                         self._send_to_b2bua(msg)
                         continue
                     caller = extract_caller_id_from_invite(msg)
+                    if msg.startswith(b"INVITE "):
+                        log.info(
+                            "Inbound INVITE received on %s socket (caller_id_present=%s)",
+                            "upstream" if is_primary_upstream else "inbound-lan",
+                            bool(caller),
+                        )
                     if caller and self._on_incoming_caller:
                         try:
                             self._on_incoming_caller(caller)
@@ -504,4 +510,5 @@ class SipTlsRelay:
             except OSError:
                 pass
             if is_primary_upstream and self._upstream_sock is sock:
+                log.info("Relay primary upstream TLS socket closed")
                 self._upstream_sock = None

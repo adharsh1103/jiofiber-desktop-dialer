@@ -506,6 +506,29 @@ class LocalSipClient:
             lines.append("")
         self._send_raw("\r\n".join(lines))
 
+    def _send_ack_for_msg(self, resp: SipMessage) -> None:
+        cseq_num = resp.header("cseq").split()[0] if resp.header("cseq") else "1"
+        to_hdr = resp.header("to")
+        from_hdr = resp.header("from")
+        target = extract_sip_user(to_hdr) or "unknown"
+        req_uri = f"sip:{target}@{self.proxy_host}:{self.proxy_port}"
+        msg = "\r\n".join(
+            [
+                f"ACK {req_uri} SIP/2.0",
+                f"Via: SIP/2.0/UDP 127.0.0.1:{self.local_sip_port};rport;branch={self._make_branch()}",
+                "Max-Forwards: 70",
+                f"From: {from_hdr}",
+                f"To: {to_hdr}",
+                f"Call-ID: {resp.header('call-id')}",
+                f"CSeq: {cseq_num} ACK",
+                "User-Agent: JioCalls/1.0",
+                "Content-Length: 0",
+                "",
+                "",
+            ]
+        )
+        self._send_raw(msg)
+
     def _send_ack(self, call: ActiveCall, resp: SipMessage) -> None:
         contact = resp.header("contact")
         m_contact = re.search(r"<(sips?:[^>]+)>", contact, re.IGNORECASE)
@@ -698,6 +721,10 @@ class LocalSipClient:
             with self._lock:
                 call = self._call
             if call is None or msg.header("call-id") != call.call_id:
+                # RFC 3261: Always ACK final error responses (e.g. 487 after CANCEL)
+                # so the B2BUA stops retransmitting them for 32 seconds.
+                if code >= 300:
+                    self._send_ack_for_msg(msg)
                 return
             if code in (180, 183):
                 call.state = "ringing_out"
