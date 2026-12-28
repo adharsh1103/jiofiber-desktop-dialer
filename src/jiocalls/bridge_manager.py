@@ -74,6 +74,7 @@ class BridgeManager:
         self._state = "stopped"  # stopped | starting | registered | error | reauth
         self._last_message = ""
         self._recent_logs: list[str] = []
+        self._last_incoming_caller: tuple[str, float] | None = None
 
     @property
     def state(self) -> str:
@@ -86,6 +87,22 @@ class BridgeManager:
     @property
     def recent_logs(self) -> list[str]:
         return list(self._recent_logs)
+
+    def _record_incoming_caller(self, number: str) -> None:
+        if number:
+            self._last_incoming_caller = (number, time.monotonic())
+            log.info("Captured real incoming caller ID from Jio IMS INVITE")
+
+    def consume_incoming_caller(self, max_age_sec: float = 15.0) -> str:
+        """Return and clear the most recent real caller ID captured by the TLS relay."""
+        entry = self._last_incoming_caller
+        self._last_incoming_caller = None
+        if entry is None:
+            return ""
+        number, ts = entry
+        if (time.monotonic() - ts) <= max_age_sec:
+            return number
+        return ""
 
     def is_available(self) -> bool:
         return self.bridge_path.exists()
@@ -145,6 +162,7 @@ class BridgeManager:
                 router_host=creds.registrar_host,
                 router_port=creds.registrar_port,
                 local_ip=local_ip,
+                on_incoming_caller=self._record_incoming_caller,
             )
             if relay.start():
                 self._relay = relay

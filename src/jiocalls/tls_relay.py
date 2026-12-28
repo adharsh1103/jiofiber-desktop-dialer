@@ -24,6 +24,7 @@ import re
 import socket
 import ssl
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from . import paths
@@ -121,6 +122,48 @@ def rewrite_outbound_sip(raw_msg: bytes, *, local_ip: str, lan_port: int) -> tup
     return rebuilt, detected_port
 
 
+def extract_caller_id_from_invite(raw_msg: bytes) -> str:
+    """Extract the real caller phone number from an inbound Jio IMS INVITE."""
+    if not raw_msg.startswith(b"INVITE "):
+        return ""
+    sep = b"\r\n\r\n"
+    idx = raw_msg.find(sep)
+    head = (raw_msg[:idx] if idx != -1 else raw_msg).decode("latin-1", errors="replace")
+
+    def pick_from_value(val: str) -> str:
+        m_tel = re.search(r"tel:\s*(\+?\d[\d\-]*)", val, re.IGNORECASE)
+        if m_tel:
+            return m_tel.group(1)
+        m_sip = re.search(r"sips?:\s*([^@;>\s]+)", val, re.IGNORECASE)
+        if m_sip:
+            cand = m_sip.group(1).strip()
+            if cand.lower() not in ("anonymous", "unknown", "b2bua", ""):
+                return cand
+        return ""
+
+    pai_vals: list[str] = []
+    rpid_vals: list[str] = []
+    from_vals: list[str] = []
+    for line in head.split("\r\n")[1:]:
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        low = k.strip().lower()
+        if low == "p-asserted-identity":
+            pai_vals.append(v.strip())
+        elif low == "remote-party-id":
+            rpid_vals.append(v.strip())
+        elif low in ("from", "f"):
+            from_vals.append(v.strip())
+
+    for group in (pai_vals, rpid_vals, from_vals):
+        for val in group:
+            num = pick_from_value(val)
+            if num:
+                return num
+    return ""
+
+
 def rewrite_inbound_sip(raw_msg: bytes, *, local_ip: str, lan_port: int, b2bua_port: int | None) -> bytes:
     """Point inbound Request-URI / To / Route from relay's lan_port back to b2bua's port."""
     if not b2bua_port:
@@ -189,12 +232,14 @@ class SipTlsRelay:
         local_ip: str,
         local_tls_port: int = 15068,
         lan_tls_port: int = 5069,
+        on_incoming_caller: Callable[[str], None] | None = None,
     ) -> None:
         self.router_host = router_host
         self.router_port = router_port
         self.local_ip = local_ip
         self.local_tls_port = local_tls_port
         self.lan_tls_port = lan_tls_port
+        self._on_incoming_caller = on_incoming_caller
 
         self._stop = threading.Event()
         self._local_srv: socket.socket | None = None
@@ -438,6 +483,12 @@ class SipTlsRelay:
                     if msg in (b"\r\n", b"\r\n\r\n"):
                         self._send_to_b2bua(msg)
                         continue
+                    caller = extract_caller_id_from_invite(msg)
+                    if caller and self._on_incoming_caller:
+                        try:
+                            self._on_incoming_caller(caller)
+                        except Exception:
+                            log.debug("on_incoming_caller callback failed", exc_info=True)
                     rewritten = rewrite_inbound_sip(
                         msg,
                         local_ip=self.local_ip,

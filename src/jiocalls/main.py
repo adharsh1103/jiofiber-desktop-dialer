@@ -259,6 +259,10 @@ class JioCallsApp:
                 self._set_status("connecting", "Line registering...")
 
     def _on_incoming_call(self, call: ActiveCall) -> None:
+        if call.peer_number.strip().lower() in ("", "b2bua", "unknown", "100", "anonymous"):
+            real_caller = self.bridge.consume_incoming_caller()
+            if real_caller:
+                call.peer_number = real_caller
         name = self.db.lookup_name(call.peer_number)
         label = name or call.peer_number
         self._set_status("incall", f"Ringing: {label}")

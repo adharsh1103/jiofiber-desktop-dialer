@@ -12,10 +12,12 @@ import numpy as np
 from jiocalls.ring_manager import _synthesize_ringback
 from jiocalls.rtp_audio import _apply_gain_soft_limit
 from jiocalls.sip_client import LocalSipClient, parse_sip_message
+from jiocalls.bridge_manager import BridgeManager
 from jiocalls.tls_relay import (
     SipMessageReader,
     SipTlsRelay,
     ensure_self_signed_cert,
+    extract_caller_id_from_invite,
     rewrite_inbound_sip,
     rewrite_outbound_sip,
 )
@@ -170,3 +172,26 @@ def test_sip_tls_relay_accepts_new_inbound_router_connection():
         b2bua_tls.close()
     finally:
         relay.stop()
+
+
+def test_extract_caller_id_and_bridge_consume():
+    inv = (
+        b"INVITE sip:+914000000001@192.168.29.8:5069;transport=TLS;ob;user=phone SIP/2.0\r\n"
+        b"From: <sip:anonymous@ims.mnc869.mcc405.3gppnetwork.org;user=phone>;tag=1\r\n"
+        b"P-Asserted-Identity: <tel:+919876543210>\r\n"
+        b"P-Asserted-Identity: <sip:+919876543210@ims.mnc869.mcc405.3gppnetwork.org;user=phone>\r\n"
+        b"Content-Length: 0\r\n\r\n"
+    )
+    assert extract_caller_id_from_invite(inv) == "+919876543210"
+
+    inv_from_only = (
+        b"INVITE sip:+914000000001@192.168.29.8:5069 SIP/2.0\r\n"
+        b"From: <sip:+919123456789@ims.mnc869.mcc405.3gppnetwork.org;user=phone>;tag=2\r\n"
+        b"Content-Length: 0\r\n\r\n"
+    )
+    assert extract_caller_id_from_invite(inv_from_only) == "+919123456789"
+
+    mgr = BridgeManager()
+    mgr._record_incoming_caller("+919876543210")
+    assert mgr.consume_incoming_caller() == "+919876543210"
+    assert mgr.consume_incoming_caller() == ""  # consumed once
